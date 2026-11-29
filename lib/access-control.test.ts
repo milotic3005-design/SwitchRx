@@ -1,8 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
   accessCodesMatch,
+  clientAddress,
+  configuredAccessCode,
   createRateLimiter,
+  guardAiRequest,
   issueSessionToken,
+  MIN_ACCESS_CODE_LENGTH,
   sessionTokenValid,
 } from './access-control';
 
@@ -32,6 +36,36 @@ describe('session token', () => {
     expect(sessionTokenValid(token, 'other-code', now + 1000)).toBe(false);
     expect(sessionTokenValid(`${token}x`, CODE, now + 1000)).toBe(false);
     expect(sessionTokenValid(token, CODE, now + 13 * 60 * 60 * 1000)).toBe(false);
+  });
+});
+
+describe('trusted client address', () => {
+  it('uses the Vercel client IP and ignores a rotating x-forwarded-for value', () => {
+    const trusted = new Request('http://x', {
+      headers: {
+        'x-forwarded-for': '1.1.1.1',
+        'x-vercel-forwarded-for': '203.0.113.5',
+      },
+    });
+    expect(clientAddress(trusted)).toBe('203.0.113.5');
+    const first = new Request('http://x', { headers: { 'x-forwarded-for': '1.1.1.1' } });
+    const rotated = new Request('http://x', { headers: { 'x-forwarded-for': '8.8.8.8, 1.1.1.1' } });
+    expect(clientAddress(first)).toBe('untrusted-client');
+    expect(clientAddress(rotated)).toBe(clientAddress(first));
+  });
+});
+
+describe('access code length', () => {
+  it('treats a code shorter than 16 characters as not configured', () => {
+    expect(MIN_ACCESS_CODE_LENGTH).toBe(16);
+    const previous = process.env.COPILOT_ACCESS_CODE;
+    process.env.COPILOT_ACCESS_CODE = 'short-code';
+    expect(configuredAccessCode()).toBe('');
+    const blocked = guardAiRequest(new Request('http://x'));
+    expect(blocked.ok).toBe(false);
+    if (!blocked.ok) expect(blocked.status).toBe(503);
+    if (previous === undefined) delete process.env.COPILOT_ACCESS_CODE;
+    else process.env.COPILOT_ACCESS_CODE = previous;
   });
 });
 

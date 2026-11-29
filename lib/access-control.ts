@@ -1,7 +1,10 @@
 import { createHmac, timingSafeEqual } from 'crypto';
 
-/** Server-side access code. There is no default; unset means the AI routes stay closed. */
+/** Server-side access code. There is no default; unset or shorter than 16 characters means the AI routes stay closed. */
 export const ACCESS_CODE_ENV = 'COPILOT_ACCESS_CODE';
+
+/** Short codes are rejected so a value such as a 3-letter password cannot unlock the routes. */
+export const MIN_ACCESS_CODE_LENGTH = 16;
 
 export const ACCESS_COOKIE = 'switchrx_access';
 
@@ -9,7 +12,13 @@ const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 
 export function accessCodeFromEnv(env: NodeJS.ProcessEnv = process.env): string {
   const value = env[ACCESS_CODE_ENV];
-  return typeof value === 'string' ? value : '';
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+/** Empty when unset or shorter than 16 characters. Callers treat that as "not configured". */
+export function configuredAccessCode(env: NodeJS.ProcessEnv = process.env): string {
+  const code = accessCodeFromEnv(env);
+  return code.length >= MIN_ACCESS_CODE_LENGTH ? code : '';
 }
 
 /**
@@ -60,13 +69,18 @@ export function readCookie(header: string | null, name: string): string | null {
   return null;
 }
 
+/**
+ * Vercel sets `x-vercel-forwarded-for` to the client address and clients cannot overwrite it.
+ * `x-forwarded-for` is ignored: a caller can put a new first hop on every request and skip a per-IP limit.
+ * Off Vercel every request shares one bucket, which is strict for local use and does not trust a spoofed header.
+ */
 export function clientAddress(req: Request): string {
-  const forwarded = req.headers.get('x-forwarded-for');
-  if (forwarded) {
-    const first = forwarded.split(',')[0]?.trim();
+  const vercel = req.headers.get('x-vercel-forwarded-for');
+  if (vercel) {
+    const first = vercel.split(',')[0]?.trim();
     if (first) return first;
   }
-  return req.headers.get('x-real-ip')?.trim() || 'unknown';
+  return 'untrusted-client';
 }
 
 export function createRateLimiter(limit: number, windowMs: number) {
@@ -83,9 +97,17 @@ export function createRateLimiter(limit: number, windowMs: number) {
       buckets.set(key, recent);
       return true;
     },
+    reset() {
+      buckets.clear();
+    },
   };
 }
 
+/**
+ * These counters live in this process. On Vercel each instance has its own map, so a limit
+ * is not shared across serverless isolates. A shared store (for example Vercel KV) would be
+ * required for a single limit; none is wired here because it is not free without an account.
+ */
 /** Shared limiters for the Node server process. A restart clears them. */
 export const aiRateLimiter = createRateLimiter(30, 60_000);
 export const gateRateLimiter = createRateLimiter(10, 60_000);
@@ -122,17 +144,17 @@ export type GuardResult =
  * The access code is read from the environment on each call. If it is unset, the route is closed.
  */
 export function guardAiRequest(req: Request, now = Date.now()): GuardResult {
-  const code = accessCodeFromEnv();
+  const code = configuredAccessCode();
   if (!code) {
-    return { ok: false, status: 503, error: 'Access is not configured on the server.' };
-  }
-  const address = clientAddress(req);
-  if (!aiRateLimiter.allow(`ai:${address}`, now)) {
-    return { ok: false, status: 429, error: 'Too many requests. Wait a minute and try again.' };
+    return { ok: false, status: 503, error: 'Access is not configured on the server. Set COPILOT_ACCESS_CODE to at least 16 characters.' };
   }
   const token = readCookie(req.headers.get('cookie'), ACCESS_COOKIE);
   if (!sessionTokenValid(token, code, now)) {
     return { ok: false, status: 401, error: 'Unauthorized' };
+  }
+  // Count only requests that already presented a valid session.
+  if (!aiRateLimiter.allow(`ai:${clientAddress(req)}`, now)) {
+    return { ok: false, status: 429, error: 'Too many requests. Wait a minute and try again.' };
   }
   return { ok: true };
 }

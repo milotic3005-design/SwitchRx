@@ -80,6 +80,16 @@ export function parseAgeYears(input: unknown): number | null {
   return Number(input.trim());
 }
 
+/**
+ * Strength times doses per day. The switching conversion uses this total, not a single administration.
+ * dosesPerDay is 1 through 4.
+ */
+export function totalDailyDoseMg(strengthMg: number, dosesPerDay: number): number | null {
+  if (!Number.isFinite(strengthMg) || strengthMg <= 0) return null;
+  if (!Number.isInteger(dosesPerDay) || dosesPerDay < 1 || dosesPerDay > 4) return null;
+  return strengthMg * dosesPerDay;
+}
+
 /** Inline error for an optional weight, or null when the field is blank or valid. 1 through 400 kg. */
 export function validateWeight(input: unknown): string | null {
   if (typeof input !== 'string' || input.trim() === '') return null;

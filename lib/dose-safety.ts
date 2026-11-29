@@ -12,19 +12,38 @@
 
 import { getDrugProfile } from './drug-db';
 
+export type PregabalinIndication = 'diabetic-neuropathy' | 'fibromyalgia' | 'other' | 'unspecified';
+
 export type DoseCapContext = {
   /** Whole years. The citalopram 20 mg cap applies only when this is greater than 60. */
   ageYears?: number | null;
   /** Celexa labeling also caps citalopram at 20 mg/day in hepatic impairment. */
   hepaticImpairment?: boolean;
+  /**
+   * Celexa labeling also caps citalopram at 20 mg/day for CYP2C19 poor metabolizers
+   * and for patients taking cimetidine or another CYP2C19 inhibitor.
+   * https://www.accessdata.fda.gov/drugsatfda_docs/label/2024/020822s055lbl.pdf
+   */
+  cyp2c19Cap?: boolean;
+  /** Effexor immediate-release maximum is 375 mg/day. Effexor XR maximum is 225 mg/day. */
+  venlafaxineFormulation?: 'ir' | 'er';
+  /** Lyrica maxima differ by indication. Unspecified uses the 600 mg/day ceiling. */
+  pregabalinIndication?: PregabalinIndication;
 };
 
 export type SnappedDose = {
-  mg: number;
+  /** Null when the calculated dose is below the smallest marketed strength. */
+  mg: number | null;
   rawMg: number;
   capped: boolean;
+  /** True when the shown strength is higher than the calculated dose. */
+  roundedUp: boolean;
+  belowMinimum: boolean;
+  /** True when the ceiling is a tool judgment rather than a quoted label maximum. */
+  guidanceCap: boolean;
   maxMg: number;
-  /** Shown on the card when the dose was reduced to a labeled maximum. */
+  minMg: number;
+  /** Shown on the card for a cap, a below-minimum result, or an upward strength adjustment. */
   warning: string;
 };
 
@@ -40,6 +59,8 @@ type Limit = {
   strengthsMg?: number[];
   /** Extra clause appended to a cap warning. */
   capReason: string;
+  /** When true, the ceiling is this tool's judgment and must not be described as label text. */
+  guidance?: boolean;
 };
 
 /**
@@ -85,9 +106,15 @@ const LIMITS: Record<string, Limit> = {
   // SNRIs.
   // Cymbalta max 120 mg/day: https://www.accessdata.fda.gov/drugsatfda_docs/label/2023/021427s055s057lbl.pdf
   // Fetzima max 120 mg/day: https://www.accessdata.fda.gov/drugsatfda_docs/label/2024/204168s012lbl.pdf
-  venlafaxine: { maxDailyMg: 375, capReason: 'venlafaxine immediate-release labeling maximum is 375 mg/day' },
+  venlafaxine: { maxDailyMg: 375, capReason: 'Effexor immediate-release labeling maximum is 375 mg/day' },
   duloxetine: { maxDailyMg: 120, capReason: 'Cymbalta labeling maximum is 120 mg/day' },
-  desvenlafaxine: { maxDailyMg: 100, capReason: 'desvenlafaxine doses above 100 mg/day are not a recommended target in this tool' },
+  // 100 mg is clinical guidance in this tool. Pristiq labeling recommends 50 mg/day and states
+  // that doses above 50 mg/day were not more effective; it does not set 100 mg as a maximum.
+  desvenlafaxine: {
+    maxDailyMg: 100,
+    capReason: 'Clinical guidance in this tool, not a labeled maximum: desvenlafaxine targets above 100 mg/day are not suggested here',
+    guidance: true,
+  },
   levomilnacipran: { maxDailyMg: 120, capReason: 'Fetzima labeling maximum is 120 mg/day' },
   milnacipran: { maxDailyMg: 200, capReason: 'milnacipran labeling maximum is 200 mg/day' },
 
@@ -144,25 +171,47 @@ function strengthsFor(drugKey: string, limit: Limit | undefined): number[] {
   return profile?.availableDoses?.filter(d => d > 0) ?? [];
 }
 
-function applicableMax(limit: Limit, ctx: DoseCapContext | undefined): { maxMg: number; reason: string } {
+function applicableMax(drugKey: string, limit: Limit, ctx: DoseCapContext | undefined): { maxMg: number; reason: string; guidance: boolean } {
+  if (drugKey === 'venlafaxine') {
+    const extendedRelease = ctx?.venlafaxineFormulation !== 'ir';
+    return extendedRelease
+      ? { maxMg: 225, reason: 'Effexor XR labeling maximum is 225 mg/day', guidance: false }
+      : { maxMg: 375, reason: 'Effexor immediate-release labeling maximum is 375 mg/day', guidance: false };
+  }
+  if (drugKey === 'pregabalin') {
+    const indication = ctx?.pregabalinIndication ?? 'unspecified';
+    if (indication === 'diabetic-neuropathy') {
+      return { maxMg: 300, reason: 'Lyrica labeling maximum is 300 mg/day for diabetic peripheral neuropathy', guidance: false };
+    }
+    if (indication === 'fibromyalgia') {
+      return { maxMg: 450, reason: 'Lyrica labeling maximum is 450 mg/day for fibromyalgia', guidance: false };
+    }
+    const why = indication === 'unspecified'
+      ? 'Lyrica labeling maximum used here is 600 mg/day because the indication was not selected (diabetic neuropathy is 300 mg/day and fibromyalgia is 450 mg/day)'
+      : 'Lyrica labeling maximum is 600 mg/day for indications other than diabetic neuropathy and fibromyalgia';
+    return { maxMg: 600, reason: why, guidance: false };
+  }
+
   let maxMg = limit.maxDailyMg;
   let reason = limit.capReason;
+  let guidance = limit.guidance === true;
   const age = ctx?.ageYears;
-  if (limit.maxDailyMgAgeOver60 != null && age != null && age > 60) {
-    if (limit.maxDailyMgAgeOver60 < maxMg) {
-      maxMg = limit.maxDailyMgAgeOver60;
-      reason = 'Celexa labeling maximum is 20 mg/day for patients older than 60 years';
+  const ageCap = limit.maxDailyMgAgeOver60 != null && age != null && age > 60;
+  const hepaticCap = limit.maxDailyMgHepatic != null && ctx?.hepaticImpairment === true;
+  const cypCap = limit.maxDailyMgAgeOver60 != null && ctx?.cyp2c19Cap === true;
+  if (ageCap || hepaticCap || cypCap) {
+    const lowered = limit.maxDailyMgAgeOver60 ?? limit.maxDailyMgHepatic ?? maxMg;
+    if (lowered < maxMg) {
+      maxMg = lowered;
+      guidance = false;
     }
+    const bits: string[] = [];
+    if (ageCap) bits.push('age greater than 60 years');
+    if (hepaticCap) bits.push('hepatic impairment');
+    if (cypCap) bits.push('a CYP2C19 poor metabolizer or a CYP2C19 inhibitor such as cimetidine');
+    reason = `Celexa labeling maximum is 20 mg/day for ${bits.join(', ')}`;
   }
-  if (limit.maxDailyMgHepatic != null && ctx?.hepaticImpairment) {
-    if (limit.maxDailyMgHepatic < maxMg) {
-      maxMg = limit.maxDailyMgHepatic;
-      reason = 'Celexa labeling maximum is 20 mg/day in hepatic impairment';
-    } else if (limit.maxDailyMgHepatic === maxMg && age != null && age > 60) {
-      reason = 'Celexa labeling maximum is 20 mg/day for age greater than 60 or hepatic impairment';
-    }
-  }
-  return { maxMg, reason };
+  return { maxMg, reason, guidance };
 }
 
 /**
@@ -175,39 +224,74 @@ export function snapConvertedDose(drugKey: string, rawMg: number, ctx?: DoseCapC
   const strengths = strengthsFor(drugKey, limit);
   if (!limit && strengths.length === 0) return null;
 
-  const maxMg = limit ? applicableMax(limit, ctx).maxMg : Math.max(...strengths);
-  const reason = limit ? applicableMax(limit, ctx).reason : 'capped at the highest listed strength';
+  const ceiling = limit ? applicableMax(drugKey, limit, ctx) : null;
+  const maxMg = ceiling ? ceiling.maxMg : Math.max(...strengths);
+  const reason = ceiling ? ceiling.reason : 'capped at the highest listed strength';
+  const guidanceCap = ceiling?.guidance === true;
   const capped = rawMg > maxMg + 1e-6;
   const target = Math.min(rawMg, maxMg);
   const usable = strengths.filter(s => s <= maxMg + 1e-9);
+  const minMg = usable.length > 0 ? Math.min(...usable) : maxMg;
+
+  // A calculated dose under the smallest marketed strength is not rounded up to that strength.
+  if (usable.length > 0 && target < minMg - 1e-6) {
+    return {
+      mg: null,
+      rawMg,
+      capped: false,
+      roundedUp: false,
+      belowMinimum: true,
+      guidanceCap: false,
+      maxMg,
+      minMg,
+      warning: `Calculated dose ${formatMg(rawMg)} mg/day is below the smallest marketed strength (${formatMg(minMg)} mg). No dose was suggested.`,
+    };
+  }
+
   if (usable.length === 0) {
     const mg = roundMg(maxMg);
     return {
       mg,
       rawMg,
       capped: true,
+      roundedUp: false,
+      belowMinimum: false,
+      guidanceCap,
       maxMg,
-      warning: `Dose capped at ${formatMg(mg)} mg/day (${reason}). The potency-equivalent dose was ${formatMg(rawMg)} mg.`,
+      minMg: mg,
+      warning: capWarning(mg, rawMg, reason, guidanceCap),
     };
   }
 
-  const incrementMilli = usable
-    .map(milli)
-    .reduce((g, s) => gcdInt(g, s));
+  const incrementMilli = usable.map(milli).reduce((g, s) => gcdInt(g, s));
   const increment = incrementMilli / 1000;
-  const min = Math.min(...usable);
   let snapped = Math.round(target / increment) * increment;
-  if (snapped < min - 1e-9) snapped = min;
+  if (snapped < minMg - 1e-9) snapped = minMg;
   const maxSnap = Math.floor((maxMg + 1e-9) / increment) * increment;
   if (snapped > maxSnap + 1e-9) snapped = maxSnap;
   const mg = roundMg(snapped);
+  const roundedUp = !capped && mg > rawMg + Math.max(0.05, rawMg * 0.01);
+  let warning = '';
+  if (capped) warning = capWarning(mg, rawMg, reason, guidanceCap);
+  else if (roundedUp) {
+    warning = `Adjusted up to nearest strength (${formatMg(mg)} mg). The calculated dose was ${formatMg(rawMg)} mg.`;
+  }
   return {
     mg,
     rawMg,
     capped,
+    roundedUp,
+    belowMinimum: false,
+    guidanceCap,
     maxMg,
-    warning: capped
-      ? `Dose capped at ${formatMg(mg)} mg/day (${reason}). The potency-equivalent dose was ${formatMg(rawMg)} mg.`
-      : '',
+    minMg,
+    warning,
   };
+}
+
+function capWarning(mg: number, rawMg: number, reason: string, guidance: boolean): string {
+  if (guidance) {
+    return `Dose capped at ${formatMg(mg)} mg/day. ${reason}. The calculated dose was ${formatMg(rawMg)} mg.`;
+  }
+  return `Dose capped at ${formatMg(mg)} mg/day (${reason}). The calculated dose was ${formatMg(rawMg)} mg.`;
 }
