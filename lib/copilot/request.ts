@@ -1,5 +1,5 @@
 import type { ChatMessage } from '@/lib/ai';
-import { COPILOT_DEPTH_ADDENDA, INFUSION_QA_SYSTEM_PROMPT } from '@/lib/ai-prompts';
+import { composeInfusionSystem } from '@/lib/ai-prompts';
 import type { CopilotTurn, Depth } from './types';
 
 /** How many finished turns of earlier conversation the model sees. */
@@ -9,6 +9,8 @@ export interface CopilotRequest {
   system: string;
   messages: ChatMessage[];
   thinkingLevel: 'low' | 'high';
+  depth: Depth;
+  lookupContext: string;
 }
 
 /**
@@ -35,9 +37,7 @@ export function buildCopilotRequest(args: {
 }): CopilotRequest {
   const { history, question, depth, lookupContext } = args;
 
-  const system =
-    `${INFUSION_QA_SYSTEM_PROMPT}\n\n${COPILOT_DEPTH_ADDENDA[depth]}` +
-    (lookupContext ? `\n\n---\n\n${lookupContext}` : '');
+  const system = composeInfusionSystem(depth, lookupContext);
 
   const messages: ChatMessage[] = history
     .filter(isSendable)
@@ -49,5 +49,5 @@ export function buildCopilotRequest(args: {
   messages.push({ role: 'user', content: `${question}\n\n${SEARCH_NUDGE}` });
 
   // Both depths think at HIGH and differ only by the addendum: with the reminder, LOW searched in 1 of 3 live runs.
-  return { system, messages, thinkingLevel: 'high' };
+  return { system, messages, thinkingLevel: 'high', depth, lookupContext };
 }

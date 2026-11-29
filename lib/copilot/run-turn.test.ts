@@ -926,12 +926,14 @@ describe('realTransport', () => {
     expect(url).toBe('/api/ai/stream');
     expect(init.signal).toBe(signal);
     expect(JSON.parse(init.body as string)).toEqual({
-      system: req.system,
+      promptId: 'infusion-qa',
+      depth: req.depth,
       messages: req.messages,
       maxTokens: 8000,
       webSearch: true,
       thinkingLevel: 'high',
     });
+    expect(JSON.parse(init.body as string).system).toBeUndefined();
     expect(cb.onText.mock.calls).toEqual([['Hello'], ['Hello.']]);
     expect(cb.onSources).toHaveBeenCalledWith([SOURCES[0]]);
     expect(cb.onSupports).toHaveBeenCalledWith(supports);

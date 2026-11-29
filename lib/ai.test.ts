@@ -31,7 +31,7 @@ describe('streamAI supports', () => {
 
     const onSupports = vi.fn();
     const withLevel = await streamAI({
-      system: 's', prompt: 'p', thinkingLevel: 'low', cb: { onSupports },
+      promptId: 'guideline-summary', prompt: 'p', thinkingLevel: 'low', cb: { onSupports },
     });
     expect(onSupports).toHaveBeenCalledTimes(1);
     expect(onSupports).toHaveBeenCalledWith(supports);
@@ -40,16 +40,19 @@ describe('streamAI supports', () => {
     expect(withLevel.sources).toEqual([{ uri: 'u1', title: 'A' }]);
     const body1 = JSON.parse((fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1].body as string);
     expect(body1.thinkingLevel).toBe('low');
+    expect(body1.promptId).toBe('guideline-summary');
+    expect('system' in body1).toBe(false);
 
-    const withoutLevel = await streamAI({ system: 's', prompt: 'p' });
+    const withoutLevel = await streamAI({ promptId: 'guideline-summary', prompt: 'p' });
     expect(withoutLevel.supports).toEqual(supports);
     const body2 = JSON.parse((fetchMock.mock.calls[1] as unknown as [string, RequestInit])[1].body as string);
     expect('thinkingLevel' in body2).toBe(false);
+    expect('system' in body2).toBe(false);
   });
 
   it('returns an empty supports list when the stream sends none', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => ndjsonResponse([{ type: 'text', delta: 'Hi' }, { type: 'done' }])));
-    const r = await streamAI({ system: 's', prompt: 'p' });
+    const r = await streamAI({ promptId: 'guideline-summary', prompt: 'p' });
     expect(r.supports).toEqual([]);
   });
 });

@@ -1,4 +1,5 @@
 import type { GroundingSource } from '@/lib/ai';
+import { guardAiRequest } from '@/lib/access-control';
 import { enrichSources } from '@/lib/source-metadata/enrich';
 
 export const runtime = 'nodejs';
@@ -40,6 +41,11 @@ function parseSources(body: unknown): GroundingSource[] | null {
  * redirects and NCBI APIs, never a resolved destination page.
  */
 export async function POST(req: Request) {
+  const guard = guardAiRequest(req);
+  if (!guard.ok) {
+    return Response.json({ error: guard.error }, { status: guard.status });
+  }
+
   let body: unknown;
   try {
     body = await req.json();

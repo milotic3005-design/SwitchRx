@@ -1,9 +1,16 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fixture from '@/lib/source-metadata/__fixtures__/esummary-16914701.json';
+import { ACCESS_COOKIE, aiRateLimiter, issueSessionToken } from '@/lib/access-control';
 import { dynamic, POST, runtime } from './route';
 
-const post = (body: string) =>
-  POST(new Request('http://x/api/sources/resolve', { method: 'POST', body }));
+const ACCESS_CODE = '0123456789abcdef';
+
+const post = (body: string, authed = true) =>
+  POST(new Request('http://x/api/sources/resolve', {
+    method: 'POST',
+    body,
+    headers: authed ? { cookie: `${ACCESS_COOKIE}=${issueSessionToken(ACCESS_CODE)}` } : {},
+  }));
 
 const sourcesBody = (sources: unknown) => JSON.stringify({ sources });
 
@@ -11,14 +18,25 @@ const sourcesBody = (sources: unknown) => JSON.stringify({ sources });
 const blockNetwork = () =>
   vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('network access is not allowed in tests'));
 
+beforeEach(() => {
+  process.env.COPILOT_ACCESS_CODE = ACCESS_CODE;
+  aiRateLimiter.reset();
+});
+
 afterEach(() => {
   vi.restoreAllMocks();
+  delete process.env.COPILOT_ACCESS_CODE;
 });
 
 describe('POST /api/sources/resolve', () => {
   it('runs on the Node runtime and is never statically cached', () => {
     expect(runtime).toBe('nodejs');
     expect(dynamic).toBe('force-dynamic');
+  });
+
+  it('rejects a missing session before it reads the body', async () => {
+    const res = await post(JSON.stringify({ sources: [{ uri: 'u', title: 't' }] }), false);
+    expect(res.status).toBe(401);
   });
 
   it('rejects bad bodies with 400', async () => {
@@ -29,7 +47,7 @@ describe('POST /api/sources/resolve', () => {
       JSON.stringify({ sources: Array(41).fill({ uri: 'u', title: 't' }) }),
       JSON.stringify({ sources: [{ uri: 1 }] }),
     ]) {
-      expect((await POST(new Request('http://x/api/sources/resolve', { method: 'POST', body }))).status).toBe(400);
+      expect((await post(body)).status).toBe(400);
     }
     expect(spy).not.toHaveBeenCalled();
   });
@@ -97,12 +115,7 @@ describe('POST /api/sources/resolve', () => {
 
   it('returns fallbacks for disallowed URIs without fetching', async () => {
     const spy = blockNetwork();
-    const res = await POST(
-      new Request('http://x', {
-        method: 'POST',
-        body: JSON.stringify({ sources: [{ uri: 'https://evil.example/a', title: 'cdc.gov' }] }),
-      }),
-    );
+    const res = await post(JSON.stringify({ sources: [{ uri: 'https://evil.example/a', title: 'cdc.gov' }] }));
     expect((await res.json()).sources[0]).toMatchObject({ url: null, shortName: 'CDC', type: 'agency' });
     expect(spy).not.toHaveBeenCalled();
   });

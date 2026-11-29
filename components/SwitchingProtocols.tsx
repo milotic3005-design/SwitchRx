@@ -1,6 +1,7 @@
 "use client";
 import { useState } from 'react';
 import { suggestReplacements, ReplacementSuggestion } from '@/lib/clinical-logic';
+import { totalDailyDoseMg, validateAge, validateWeight } from '@/lib/clinical-input';
 import { getDrugProfile, DrugProfile, drugClasses } from '@/lib/drug-db';
 
 // Biologic drug classes are intentionally excluded from the switching protocols UI.
@@ -52,6 +53,9 @@ const VIEWS = [
 export function SwitchingProtocols() {
   const [fromDrug, setFromDrug] = useState('');
   const [currentDose, setCurrentDose] = useState('');
+  const [dosesPerDay, setDosesPerDay] = useState('1');
+  const [venlafaxineFormulation, setVenlafaxineFormulation] = useState<'er' | 'ir'>('er');
+  const [pregabalinIndication, setPregabalinIndication] = useState<'unspecified' | 'diabetic-neuropathy' | 'fibromyalgia' | 'other'>('unspecified');
   const [duration, setDuration] = useState('< 4 weeks');
   const [reason, setReason] = useState('Lack of Efficacy');
   const [secondaryEffect, setSecondaryEffect] = useState('none');
@@ -65,6 +69,7 @@ export function SwitchingProtocols() {
   const [infectionHistory, setInfectionHistory] = useState('No');
   const [otherMedications, setOtherMedications] = useState('');
   const [cyp2d6Status, setCyp2d6Status] = useState('Unknown');
+  const [cyp2c19Status, setCyp2c19Status] = useState<'Unknown' | 'Poor' | 'Inhibitor'>('Unknown');
 
   const [suggestions, setSuggestions] = useState<ReplacementSuggestion[] | null>(null);
   const [showMonographFor, setShowMonographFor] = useState<string | null>(null);
@@ -73,17 +78,23 @@ export function SwitchingProtocols() {
   const [mainTab, setMainTab] = useState<'setup' | 'suggestions'>('setup');
   const [subTab, setSubTab] = useState<'therapy' | 'patient'>('therapy');
 
+  const ageError = validateAge(age);
+  const weightError = validateWeight(weight);
+
   const handleSearch = async () => {
-    if (!fromDrug) return;
+    if (!fromDrug || ageError || weightError) return;
     
     setSuggestions(null);
     setIsSearching(true);
 
     await new Promise(resolve => setTimeout(resolve, 600));
 
+    const strength = Number(currentDose);
+    const perDay = Number(dosesPerDay);
+    const daily = totalDailyDoseMg(strength, perDay);
     const results = suggestReplacements({
       fromDrug,
-      currentDose,
+      currentDose: daily == null ? currentDose : String(daily),
       duration,
       reason,
       secondaryEffect,
@@ -96,7 +107,10 @@ export function SwitchingProtocols() {
         comorbidities,
         infectionHistory,
         otherMedications,
-        cyp2d6Status
+        cyp2d6Status,
+        cyp2c19Status,
+        venlafaxineFormulation,
+        pregabalinIndication,
       }
     });
     setSuggestions(results);
@@ -142,6 +156,9 @@ export function SwitchingProtocols() {
 
   return (
     <div className="w-full max-w-5xl mx-auto">
+      <div className="mb-6 rounded-xl border border-amber-400/40 bg-amber-500/15 px-4 py-3 text-sm text-amber-100" role="note">
+        Verify before clinical use. Decision support only; confirm with current labeling and references.
+      </div>
       {/* View and section switches */}
       <div className="flex flex-col items-center gap-3 mb-8">
         {mainTab === 'setup' && (
@@ -213,6 +230,29 @@ export function SwitchingProtocols() {
                             </select>
                             <ChevronDown size={16} className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-slate-400" />
                           </div>
+                          {currentDose && (
+                            <p className="mt-1.5 text-[13px] text-slate-400">
+                              Conversion uses {Number(currentDose) * Number(dosesPerDay)} mg/day ({currentDose} mg × {dosesPerDay} per day).
+                            </p>
+                          )}
+                        </div>
+                        <div>
+                          <label className={labelClass} htmlFor="doses-per-day">Doses per day</label>
+                          <div className="relative">
+                            <select
+                              id="doses-per-day"
+                              value={dosesPerDay}
+                              onChange={(e) => setDosesPerDay(e.target.value)}
+                              className={`${fieldClass} appearance-none pr-10 cursor-pointer`}
+                              suppressHydrationWarning
+                            >
+                              <option className="bg-[#121212] text-white" value="1">Once daily (total daily dose)</option>
+                              <option className="bg-[#121212] text-white" value="2">Twice daily</option>
+                              <option className="bg-[#121212] text-white" value="3">Three times daily</option>
+                              <option className="bg-[#121212] text-white" value="4">Four times daily</option>
+                            </select>
+                            <ChevronDown size={16} className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                          </div>
                         </div>
                         <div>
                           <label className={labelClass} htmlFor="duration">Duration</label>
@@ -227,6 +267,43 @@ export function SwitchingProtocols() {
                             </select>
                             <ChevronDown size={16} className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-slate-400" />
                           </div>
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className={labelClass} htmlFor="venlafaxine-formulation">Venlafaxine formulation</label>
+                        <p className="mb-1.5 text-[12px] text-slate-500">Used when venlafaxine is the target. Extended release is capped at 225 mg/day. Immediate release is capped at 375 mg/day.</p>
+                        <div className="relative">
+                          <select
+                            id="venlafaxine-formulation"
+                            value={venlafaxineFormulation}
+                            onChange={(e) => setVenlafaxineFormulation(e.target.value === 'ir' ? 'ir' : 'er')}
+                            className={`${fieldClass} appearance-none pr-10 cursor-pointer`}
+                            suppressHydrationWarning
+                          >
+                            <option className="bg-[#121212] text-white" value="er">Extended release (max 225 mg/day)</option>
+                            <option className="bg-[#121212] text-white" value="ir">Immediate release (max 375 mg/day)</option>
+                          </select>
+                          <ChevronDown size={16} className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                        </div>
+                      </div>
+                      <div>
+                        <label className={labelClass} htmlFor="pregabalin-indication">Pregabalin indication</label>
+                        <p className="mb-1.5 text-[12px] text-slate-500">Lyrica daily maximum: 300 mg diabetic neuropathy, 450 mg fibromyalgia, 600 mg otherwise.</p>
+                        <div className="relative">
+                          <select
+                            id="pregabalin-indication"
+                            value={pregabalinIndication}
+                            onChange={(e) => setPregabalinIndication(e.target.value as typeof pregabalinIndication)}
+                            className={`${fieldClass} appearance-none pr-10 cursor-pointer`}
+                            suppressHydrationWarning
+                          >
+                            <option className="bg-[#121212] text-white" value="unspecified">Not selected (600 mg/day ceiling)</option>
+                            <option className="bg-[#121212] text-white" value="diabetic-neuropathy">Diabetic neuropathy (300 mg/day)</option>
+                            <option className="bg-[#121212] text-white" value="fibromyalgia">Fibromyalgia (450 mg/day)</option>
+                            <option className="bg-[#121212] text-white" value="other">Other indication (600 mg/day)</option>
+                          </select>
+                          <ChevronDown size={16} className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-slate-400" />
                         </div>
                       </div>
 
@@ -256,7 +333,7 @@ export function SwitchingProtocols() {
                   </div>
                   
                   <div className="mt-8 pt-6 border-t border-white/5 flex justify-end">
-                    <Button variant="primary" onClick={handleSearch} disabled={!fromDrug || isSearching}>
+                    <Button variant="primary" onClick={handleSearch} disabled={!fromDrug || isSearching || !!ageError || !!weightError}>
                       {isSearching ? (
                         <>
                           <Loader2 size={18} className="animate-spin" />
@@ -278,14 +355,21 @@ export function SwitchingProtocols() {
                   <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
                     <div>
                       <label className={labelClass} htmlFor="age">Age (yrs)</label>
-                      <input 
+                        <input 
                         type="number" 
                         id="age" value={age} 
                         onChange={(e) => setAge(e.target.value)} 
                         placeholder="e.g. 45"
+                        min={0}
+                        max={120}
+                        aria-invalid={ageError ? true : undefined}
+                        aria-describedby={ageError ? 'age-error' : undefined}
                         className={fieldClass}
                         suppressHydrationWarning
                       />
+                      {ageError && (
+                        <p id="age-error" role="alert" className="mt-1.5 text-[13px] text-amber-300">{ageError}</p>
+                      )}
                     </div>
                     <div>
                       <label className={labelClass} htmlFor="weight">Weight (kg)</label>
@@ -294,9 +378,16 @@ export function SwitchingProtocols() {
                         id="weight" value={weight} 
                         onChange={(e) => setWeight(e.target.value)} 
                         placeholder="e.g. 70"
+                        min={1}
+                        max={400}
+                        aria-invalid={weightError ? true : undefined}
+                        aria-describedby={weightError ? 'weight-error' : undefined}
                         className={fieldClass}
                         suppressHydrationWarning
                       />
+                      {weightError && (
+                        <p id="weight-error" role="alert" className="mt-1.5 text-[13px] text-amber-300">{weightError}</p>
+                      )}
                     </div>
                     <div>
                       <label className={labelClass} htmlFor="renal-function">Renal Function</label>
@@ -388,11 +479,29 @@ export function SwitchingProtocols() {
                         <ChevronDown size={16} className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-slate-400" />
                       </div>
                     </div>
+                    <div>
+                      <label className={labelClass} htmlFor="cyp2c19-status">CYP2C19</label>
+                      <p className="mb-1.5 text-[12px] text-slate-500">Celexa is capped at 20 mg/day for a poor metabolizer or a CYP2C19 inhibitor such as cimetidine. Cimetidine in other medications is also detected.</p>
+                      <div className="relative">
+                        <select
+                          id="cyp2c19-status"
+                          value={cyp2c19Status}
+                          onChange={(e) => setCyp2c19Status(e.target.value as typeof cyp2c19Status)}
+                          className={`${fieldClass} appearance-none pr-10 cursor-pointer`}
+                          suppressHydrationWarning
+                        >
+                          <option className="bg-[#121212] text-white" value="Unknown">Unknown</option>
+                          <option className="bg-[#121212] text-white" value="Poor">Poor metabolizer</option>
+                          <option className="bg-[#121212] text-white" value="Inhibitor">Taking a CYP2C19 inhibitor</option>
+                        </select>
+                        <ChevronDown size={16} className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                      </div>
+                    </div>
                   </div>
                   </SectionCard>
                   
                   <div className="mt-8 pt-6 border-t border-white/5 flex justify-end">
-                    <Button variant="primary" onClick={handleSearch} disabled={!fromDrug || isSearching}>
+                    <Button variant="primary" onClick={handleSearch} disabled={!fromDrug || isSearching || !!ageError || !!weightError}>
                       {isSearching ? (
                         <>
                           <Loader2 size={18} className="animate-spin" />
@@ -440,6 +549,19 @@ export function SwitchingProtocols() {
 
                       return (
                         <div key={suggestion.drug} className="bg-white/5 border border-white/10 rounded-2xl p-6 hover:bg-white/10 transition-colors">
+                          {suggestion.warnings && suggestion.warnings.length > 0 && (
+                            <div role="alert" className="mb-4 rounded-xl border border-amber-400/40 bg-amber-500/15 px-4 py-3 text-sm text-amber-100">
+                              <div className="mb-1 flex items-center gap-2 font-medium text-amber-200">
+                                <AlertTriangle size={16} aria-hidden="true" />
+                                Safety alerts
+                              </div>
+                              <ul className="list-disc space-y-1 pl-5">
+                                {suggestion.warnings.map((warning) => (
+                                  <li key={warning}>{warning}</li>
+                                ))}
+                              </ul>
+                            </div>
+                          )}
                           <div className="flex justify-between items-start mb-4">
                             <div>
                               <div className="flex items-center gap-3 mb-1">
@@ -505,6 +627,20 @@ export function SwitchingProtocols() {
                               </div>
                             </div>
                           </div>
+
+                          {suggestion.protocol?.references && suggestion.protocol.references.length > 0 && (
+                            <div className="mt-6">
+                              <h5 className="text-[12px] font-medium text-slate-500 uppercase tracking-wider mb-2 flex items-center gap-2">
+                                <BookOpen size={14} className="text-slate-400" />
+                                Sources
+                              </h5>
+                              <ul className="list-disc space-y-1 pl-5 text-sm text-slate-300">
+                                {suggestion.protocol.references.map((source) => (
+                                  <li key={source}>{source}</li>
+                                ))}
+                              </ul>
+                            </div>
+                          )}
 
                           <div className="mt-6 pt-4 border-t border-white/5 flex justify-between items-center">
                             <button 

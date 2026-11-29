@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'node:fs';
 import {
   browserSessionStorage,
-  checkCopilotPassword,
   consumedTokenOnLock,
   createUnlockStore,
   prefillToPass,
@@ -40,27 +40,12 @@ class ThrowingStorage implements StorageLike {
 
 const prefill = (token: number, scenario = 'Question'): CopilotPrefill => ({ scenario, autoSubmit: false, token });
 
-describe('checkCopilotPassword', () => {
-  it('accepts the password', () => {
-    expect(checkCopilotPassword('nsl')).toBe(true);
-  });
-
-  it('ignores leading and trailing whitespace', () => {
-    expect(checkCopilotPassword(' nsl ')).toBe(true);
-    expect(checkCopilotPassword('\tnsl\n')).toBe(true);
-  });
-
-  it('is case-sensitive', () => {
-    expect(checkCopilotPassword('NSL')).toBe(false);
-    expect(checkCopilotPassword('Nsl')).toBe(false);
-  });
-
-  it('rejects empty, blank, partial and longer input', () => {
-    expect(checkCopilotPassword('')).toBe(false);
-    expect(checkCopilotPassword('   ')).toBe(false);
-    expect(checkCopilotPassword('ns')).toBe(false);
-    expect(checkCopilotPassword('nsl1')).toBe(false);
-    expect(checkCopilotPassword('n s l')).toBe(false);
+describe('client gate', () => {
+  it('does not embed an access code', () => {
+    const src = readFileSync(new URL('./gate.ts', import.meta.url), 'utf8');
+    expect(src).not.toMatch(/nsl/);
+    expect(src).not.toMatch(/COPILOT_PASSWORD/);
+    expect(src).not.toMatch(/checkCopilotPassword/);
   });
 });
 

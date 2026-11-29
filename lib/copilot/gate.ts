@@ -1,7 +1,9 @@
 import type { StorageLike } from './threads';
 
-// A convenience screen, not security: the password ships in the client bundle, which was accepted.
-const COPILOT_PASSWORD = 'nsl';
+/**
+ * Client unlock flag only. The access code is checked by POST /api/auth/gate, which sets an
+ * HttpOnly cookie. This module does not know the code.
+ */
 
 /** Session storage, so an unlock lasts until the browser tab closes. */
 export const UNLOCK_KEY = 'switchrx.copilot.unlocked.v1';
@@ -13,11 +15,6 @@ export interface CopilotPrefill {
   scenario: string;
   autoSubmit: boolean;
   token: number;
-}
-
-/** True only for the password itself, ignoring surrounding whitespace; case matters. */
-export function checkCopilotPassword(input: string): boolean {
-  return input.trim() === COPILOT_PASSWORD;
 }
 
 /** `window.sessionStorage`, or null where there is none or reading it throws (blocked storage, some private modes). */

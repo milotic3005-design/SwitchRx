@@ -1,4 +1,5 @@
 import { makeGeminiClient } from '@/lib/ai-server';
+import { guardAiRequest } from '@/lib/access-control';
 import { Type } from '@google/genai';
 import type { QueryClassification, QueryDomain, Urgency } from '@/lib/pharmacy-lookup/types';
 
@@ -42,9 +43,18 @@ const VALID_DOMAINS: QueryDomain[] = [
 const VALID_URGENCY: Urgency[] = ['routine', 'urgent', 'critical'];
 
 export async function POST(req: Request) {
+  const guard = guardAiRequest(req);
+  if (!guard.ok) {
+    return Response.json({ error: guard.error }, { status: guard.status });
+  }
+
   let scenario = '';
   try {
-    ({ scenario } = await req.json());
+    const body = await req.json();
+    if (body && typeof body === 'object' && Object.hasOwn(body, 'system')) {
+      return Response.json({ error: 'The system prompt is set on the server.' }, { status: 400 });
+    }
+    scenario = body?.scenario;
   } catch {
     return Response.json({ error: 'Invalid JSON body' }, { status: 400 });
   }

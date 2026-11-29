@@ -36,10 +36,12 @@ describe('buildCopilotRequest', () => {
     const args = { history: [turn(1)], question: 'Q?', lookupContext: 'LOOKUP' };
     const quick = buildCopilotRequest({ ...args, depth: 'quick' });
     const thorough = buildCopilotRequest({ ...args, depth: 'thorough' });
-    expect(thorough).toEqual({
-      ...quick,
-      system: quick.system.replace(COPILOT_DEPTH_ADDENDA.quick, COPILOT_DEPTH_ADDENDA.thorough),
-    });
+    expect(thorough.system).toBe(quick.system.replace(COPILOT_DEPTH_ADDENDA.quick, COPILOT_DEPTH_ADDENDA.thorough));
+    expect(thorough.messages).toEqual(quick.messages);
+    expect(thorough.thinkingLevel).toBe(quick.thinkingLevel);
+    expect(thorough.lookupContext).toBe(quick.lookupContext);
+    expect(quick.depth).toBe('quick');
+    expect(thorough.depth).toBe('thorough');
   });
 
   it('omits an empty lookup section', () => {

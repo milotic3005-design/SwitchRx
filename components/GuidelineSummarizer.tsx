@@ -1,7 +1,6 @@
 "use client";
 import { useState } from 'react';
 import { streamAI } from '@/lib/ai';
-import { SUMMARIZATION_PROMPT } from '@/lib/ai-prompts';
 import { FileText, Sparkles, Loader2 } from 'lucide-react';
 import Markdown from 'react-markdown';
 
@@ -16,7 +15,7 @@ export function GuidelineSummarizer() {
     setIsLoading(true);
     try {
       const { text: out } = await streamAI({
-        system: SUMMARIZATION_PROMPT,
+        promptId: 'guideline-summary',
         prompt: text,
         maxTokens: 4000,
         cb: { onText: full => setSummary(full) },
