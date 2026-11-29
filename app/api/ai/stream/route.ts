@@ -1,4 +1,6 @@
 import { runAIStream, type StreamEvent } from '@/lib/ai-server';
+import { guardAiRequest } from '@/lib/access-control';
+import { parseChatMessages, rejectsClientSystem, resolveServerSystemPrompt } from '@/lib/ai-request';
 
 // Node runtime (the Gemini SDK needs Node APIs) and a generous duration so long
 // consult briefs (HIGH thinking + Google Search grounding) can stream fully.
@@ -7,18 +9,37 @@ export const maxDuration = 300;
 export const dynamic = 'force-dynamic';
 
 export async function POST(req: Request) {
-  let body: any;
+  const guard = guardAiRequest(req);
+  if (!guard.ok) {
+    return Response.json({ error: guard.error }, { status: guard.status });
+  }
+
+  let body: unknown;
   try {
     body = await req.json();
   } catch {
     return new Response('Invalid JSON body', { status: 400 });
   }
 
-  const { system, messages, webSearch, thinkingLevel } = body ?? {};
-  if (typeof system !== 'string' || !Array.isArray(messages)) {
-    return new Response('Expected { system: string, messages: ChatMessage[] }', {
-      status: 400,
-    });
+  if (rejectsClientSystem(body)) {
+    return Response.json({ error: 'The system prompt is set on the server.' }, { status: 400 });
+  }
+
+  const record = (body ?? {}) as {
+    promptId?: unknown;
+    messages?: unknown;
+    webSearch?: unknown;
+    thinkingLevel?: unknown;
+    depth?: unknown;
+    lookupContext?: unknown;
+  };
+  const messages = parseChatMessages(record.messages);
+  if (!messages) {
+    return Response.json({ error: 'Expected a prompt id and a list of user or assistant messages.' }, { status: 400 });
+  }
+  const resolved = resolveServerSystemPrompt(record);
+  if (!resolved.ok) {
+    return Response.json({ error: resolved.error }, { status: 400 });
   }
 
   const encoder = new TextEncoder();
@@ -28,11 +49,11 @@ export async function POST(req: Request) {
         controller.enqueue(encoder.encode(JSON.stringify(e) + '\n'));
       try {
         await runAIStream({
-          system,
+          system: resolved.system,
           messages,
-          webSearch: !!webSearch,
+          webSearch: !!record.webSearch,
           // Anything but 'low' / 'high' falls back to the server default (high).
-          thinkingLevel: thinkingLevel === 'low' || thinkingLevel === 'high' ? thinkingLevel : undefined,
+          thinkingLevel: record.thinkingLevel === 'low' || record.thinkingLevel === 'high' ? record.thinkingLevel : undefined,
           onEvent: send,
         });
         send({ type: 'done' });

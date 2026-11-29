@@ -49,9 +49,14 @@ export type StreamCallbacks = {
 // The server route emits newline-delimited JSON events; we reconstruct the
 // running text/thinking here so the callback contract is (onText(full, delta),
 // onThinking(full, delta), onSources(list), onSupports(list)).
+export type PromptId = 'infusion-qa' | 'guideline-summary' | 'idsa' | 'idsa-followup';
+
 export async function streamAI(opts: {
-  system: string;
+  promptId: PromptId;
   prompt: string | ChatMessage[];
+  /** Used only with promptId 'infusion-qa'. The server owns the instruction text. */
+  depth?: 'quick' | 'thorough';
+  lookupContext?: string;
   maxTokens?: number;
   webSearch?: boolean;
   thinkingLevel?: 'low' | 'high';
@@ -63,7 +68,7 @@ export async function streamAI(opts: {
   sources: GroundingSource[];
   supports: CitationSupport[];
 }> {
-  const { system, prompt, maxTokens = 8000, webSearch = false, thinkingLevel, cb, signal } = opts;
+  const { promptId, prompt, depth, lookupContext, maxTokens = 8000, webSearch = false, thinkingLevel, cb, signal } = opts;
 
   const messages: ChatMessage[] =
     typeof prompt === 'string' ? [{ role: 'user', content: prompt }] : prompt;
@@ -71,12 +76,14 @@ export async function streamAI(opts: {
   const res = await fetch('/api/ai/stream', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    // thinkingLevel is only sent when the caller chose one (server defaults to high).
+    // The server selects the system prompt from promptId. Do not send instruction text.
     body: JSON.stringify({
-      system,
+      promptId,
       messages,
       maxTokens,
       webSearch,
+      ...(depth ? { depth } : {}),
+      ...(lookupContext ? { lookupContext } : {}),
       ...(thinkingLevel ? { thinkingLevel } : {}),
     }),
     signal,

@@ -4,34 +4,50 @@ import { useEffect, useId, useRef, useState, useSyncExternalStore, type FormEven
 import { Lock } from 'lucide-react';
 import { InfusionConsult } from '@/components/InfusionConsult';
 import {
-  checkCopilotPassword,
   consumedTokenOnLock,
   createUnlockStore,
   prefillToPass,
   type CopilotPrefill,
 } from '@/lib/copilot/gate';
 
+type GateResult = 'ok' | 'denied' | 'limited' | 'unconfigured' | 'error';
+
 const FOCUS_RING =
   'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-violet-500';
 
 /** The password screen: a card with one field. A wrong password clears the field and keeps focus in it. */
-function LockScreen({ onUnlock, autoFocus }: { onUnlock: () => void; autoFocus: boolean }) {
+function LockScreen({ onSubmit, autoFocus }: { onSubmit: (password: string) => Promise<GateResult>; autoFocus: boolean }) {
   const [value, setValue] = useState('');
+  const [pending, setPending] = useState(false);
   // Counts failed tries, so the same message is announced again on a repeat miss.
   const [misses, setMisses] = useState(0);
+  const [message, setMessage] = useState('Incorrect password. Try again.');
   const inputRef = useRef<HTMLInputElement>(null);
   const inputId = useId();
   const errorId = useId();
 
-  const submit = (e: FormEvent<HTMLFormElement>) => {
+  const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    if (checkCopilotPassword(value)) {
-      onUnlock();
-      return;
+    if (pending) return;
+    setPending(true);
+    try {
+      const result = await onSubmit(value);
+      if (result === 'ok') return;
+      setMessage(
+        result === 'limited'
+          ? 'Too many attempts. Wait a minute and try again.'
+          : result === 'unconfigured'
+            ? 'Access is not configured on the server.'
+            : result === 'error'
+              ? 'Could not reach the server. Try again.'
+              : 'Incorrect password. Try again.',
+      );
+      setMisses(n => n + 1);
+      setValue('');
+      inputRef.current?.focus();
+    } finally {
+      setPending(false);
     }
-    setMisses(n => n + 1);
-    setValue('');
-    inputRef.current?.focus();
   };
 
   return (
@@ -68,16 +84,17 @@ function LockScreen({ onUnlock, autoFocus }: { onUnlock: () => void; autoFocus: 
               misses > 0 ? 'border-violet-500/40' : 'border-white/10'
             }`}
           />
-          {misses > 0 && (
+            {misses > 0 && (
             <p key={misses} id={errorId} role="alert" className="mt-2 text-[13px] text-violet-300">
-              Incorrect password. Try again.
+              {message}
             </p>
           )}
           <button
             type="submit"
+            disabled={pending}
             className={`btn-premium mt-5 w-full rounded-full px-6 py-2.5 font-medium ${FOCUS_RING}`}
           >
-            Unlock
+            {pending ? 'Checking…' : 'Unlock'}
           </button>
         </form>
       </div>
@@ -87,8 +104,8 @@ function LockScreen({ onUnlock, autoFocus }: { onUnlock: () => void; autoFocus: 
 
 /**
  * Puts a password screen in front of the Infusion Copilot. The Copilot is not mounted while locked, so
- * no saved history is read or shown. A convenience screen, not security (see `lib/copilot/gate.ts`).
- * The unlock is kept in session storage; without working storage it lasts until the page is reloaded.
+ * no saved history is read or shown. The password is checked on the server (`POST /api/auth/gate`), which
+ * sets an HttpOnly cookie. Session storage only remembers that this tab already unlocked.
  *
  * The page renders on the server, so the flag can only be read in the browser: until then the tab shows
  * an empty box of the same room, rather than a lock screen that an unlocked user would see flash.
@@ -105,6 +122,46 @@ export function CopilotGate({ prefillScenario }: { prefillScenario?: CopilotPref
   const [lockedByUser, setLockedByUser] = useState(false);
   const unlockedByUser = useRef(false);
   const copilotRef = useRef<HTMLDivElement>(null);
+  // Bumps when this tab unlocks or locks, so an in-flight session check cannot undo that choice.
+  const sessionCheck = useRef(0);
+
+  useEffect(() => {
+    const checkId = ++sessionCheck.current;
+    let cancelled = false;
+    fetch('/api/auth/gate')
+      .then(res => {
+        if (cancelled || sessionCheck.current !== checkId) return;
+        if (res.ok) store.unlock();
+        else store.lock();
+      })
+      .catch(() => {
+        if (!cancelled && sessionCheck.current === checkId) store.lock();
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [store]);
+
+  const submitPassword = async (password: string): Promise<GateResult> => {
+    try {
+      const res = await fetch('/api/auth/gate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password }),
+      });
+      if (res.ok) {
+        sessionCheck.current += 1;
+        unlockedByUser.current = true;
+        store.unlock();
+        return 'ok';
+      }
+      if (res.status === 429) return 'limited';
+      if (res.status === 503) return 'unconfigured';
+      return 'denied';
+    } catch {
+      return 'error';
+    }
+  };
 
   // The button that was pressed to unlock is gone by now. A question sent from another tab has already
   // moved focus into the question box; otherwise focus would fall to the top of the page.
@@ -114,18 +171,16 @@ export function CopilotGate({ prefillScenario }: { prefillScenario?: CopilotPref
     if (document.activeElement === document.body) copilotRef.current?.focus();
   }, [unlocked]);
 
-  const unlock = () => {
-    unlockedByUser.current = true;
-    store.unlock();
-  };
   const lock = () => {
+    sessionCheck.current += 1;
+    void fetch('/api/auth/gate', { method: 'DELETE' });
     setConsumedToken(consumedTokenOnLock(prefillScenario, consumedToken));
     setLockedByUser(true);
     store.lock();
   };
 
   if (unlocked === null) return <div className="min-h-[50vh]" aria-hidden="true" />;
-  if (!unlocked) return <LockScreen onUnlock={unlock} autoFocus={lockedByUser} />;
+  if (!unlocked) return <LockScreen onSubmit={submitPassword} autoFocus={lockedByUser} />;
   return (
     <div ref={copilotRef} tabIndex={-1} className="outline-none">
       <InfusionConsult prefillScenario={prefillToPass(prefillScenario, consumedToken)} onLock={lock} />

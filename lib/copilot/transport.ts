@@ -52,7 +52,9 @@ export const realTransport: CopilotTransport = {
 
   stream: async (req, cb, signal) => {
     await streamAI({
-      system: req.system,
+      promptId: 'infusion-qa',
+      depth: req.depth,
+      lookupContext: req.lookupContext,
       prompt: req.messages,
       maxTokens: 8000,
       webSearch: true,

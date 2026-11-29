@@ -229,16 +229,55 @@ const drugDatabase: Record<string, DrugProfile> = {
   'anifrolumab': { name: 'Anifrolumab', brandNames: ['Saphnelo'], biosimilars: [], weightGain: 'Minimal', sedation: 'Minimal', sexualDysfunction: 'Minimal', qtcProlongation: 'Minimal', insomnia: 'Minimal', giUpset: 'Low', metabolic: 'Low', anticholinergic: 'Minimal', cns: 'Minimal' , availableDoses: [300] }
 };
 
+/**
+ * Exact name index. Keys are lowercase generic names, display names, brands, and biosimilars.
+ * Lookup never uses substring matching: "escitalopram" must not resolve through "citalopram",
+ * and a one-character or fragment query must not resolve at all.
+ */
+const aliasToKey = new Map<string, string>();
+
+function registerAlias(alias: string, key: string) {
+  const normalized = alias.toLowerCase().trim().replace(/\s+/g, ' ');
+  if (!normalized || aliasToKey.has(normalized)) return;
+  aliasToKey.set(normalized, key);
+}
+
+for (const [key, profile] of Object.entries(drugDatabase)) {
+  registerAlias(key, key);
+  registerAlias(profile.name, key);
+  for (const brand of profile.brandNames ?? []) registerAlias(brand, key);
+  for (const biosimilar of profile.biosimilars ?? []) registerAlias(biosimilar, key);
+}
+
+const classByKey = new Map<string, string>();
+for (const [className, drugs] of Object.entries(drugClasses)) {
+  for (const drug of drugs) {
+    if (!classByKey.has(drug)) classByKey.set(drug, className);
+  }
+}
+
+/** A trailing strength, so "Escitalopram 10mg" can resolve to the exact generic and not to a shorter name inside it. */
+const TRAILING_DOSE = /\s+\d+(?:\.\d+)?(?:\s*(?:mg|mcg|µg|ug|g))?\s*$/i;
+
+/**
+ * Resolve a user-supplied name to a canonical generic key.
+ * Matching is exact (Map lookup), after trim/case fold, with one allowed extra: a trailing dose token.
+ */
+export function resolveDrugKey(drugName: unknown): string | null {
+  if (typeof drugName !== 'string') return null;
+  const normalized = drugName.toLowerCase().trim().replace(/\s+/g, ' ');
+  if (!normalized) return null;
+  const exact = aliasToKey.get(normalized);
+  if (exact) return exact;
+  const withoutDose = normalized.replace(TRAILING_DOSE, '').trim();
+  if (!withoutDose || withoutDose === normalized) return null;
+  return aliasToKey.get(withoutDose) ?? null;
+}
+
 export function getDrugProfile(drugName: string): DrugProfile | null {
-  if (!drugName) return null;
-  const normalized = drugName.toLowerCase().trim();
-  
-  // Try exact match
-  if (drugDatabase[normalized]) return drugDatabase[normalized];
-  
-  // Try partial match (e.g., "Citalopram 20mg" -> matches "citalopram")
-  const match = Object.keys(drugDatabase).find(k => normalized.includes(k) || k.includes(normalized));
-  return match ? drugDatabase[match] : null;
+  const key = resolveDrugKey(drugName);
+  if (!key || !Object.hasOwn(drugDatabase, key)) return null;
+  return drugDatabase[key];
 }
 
 export function getAllDrugs(): string[] {
@@ -246,11 +285,7 @@ export function getAllDrugs(): string[] {
 }
 
 export function getDrugClass(drugName: string): string | null {
-  const normalized = drugName.toLowerCase().trim();
-  for (const [className, drugs] of Object.entries(drugClasses)) {
-    if (drugs.includes(normalized)) {
-      return className;
-    }
-  }
-  return null;
+  const key = resolveDrugKey(drugName);
+  if (!key) return null;
+  return classByKey.get(key) ?? null;
 }
