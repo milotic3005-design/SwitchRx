@@ -56,10 +56,10 @@ describe('trusted client address', () => {
 });
 
 describe('access code length', () => {
-  it('treats a code shorter than 16 characters as not configured', () => {
-    expect(MIN_ACCESS_CODE_LENGTH).toBe(16);
+  it('treats a code shorter than the minimum as not configured', () => {
+    expect(MIN_ACCESS_CODE_LENGTH).toBe(3);
     const previous = process.env.COPILOT_ACCESS_CODE;
-    process.env.COPILOT_ACCESS_CODE = 'short-code';
+    process.env.COPILOT_ACCESS_CODE = 'ab';
     expect(configuredAccessCode()).toBe('');
     const blocked = guardAiRequest(new Request('http://x'));
     expect(blocked.ok).toBe(false);

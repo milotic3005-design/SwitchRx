@@ -1,21 +1,26 @@
 import { createHmac, timingSafeEqual } from 'crypto';
 
-/** Server-side access code. There is no default; unset or shorter than 16 characters means the AI routes stay closed. */
+/** Server-side access code. There is no default; unset or shorter than the minimum length means the AI routes stay closed. */
 export const ACCESS_CODE_ENV = 'COPILOT_ACCESS_CODE';
 
-/** Short codes are rejected so a value such as a 3-letter password cannot unlock the routes. */
-export const MIN_ACCESS_CODE_LENGTH = 16;
+/** Codes shorter than this are treated as unset. Short codes are easy to guess; the rate limit is per serverless instance, so it is a weak backstop. */
+export const MIN_ACCESS_CODE_LENGTH = 3;
 
 export const ACCESS_COOKIE = 'switchrx_access';
 
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+
+/** Names the real cause, since an unset variable and one that is too short look the same to the caller. */
+export function notConfiguredMessage(): string {
+  return `Access is not configured on the server. Set COPILOT_ACCESS_CODE to at least ${MIN_ACCESS_CODE_LENGTH} characters.`;
+}
 
 export function accessCodeFromEnv(env: NodeJS.ProcessEnv = process.env): string {
   const value = env[ACCESS_CODE_ENV];
   return typeof value === 'string' ? value.trim() : '';
 }
 
-/** Empty when unset or shorter than 16 characters. Callers treat that as "not configured". */
+/** Empty when unset or shorter than MIN_ACCESS_CODE_LENGTH. Callers treat that as "not configured". */
 export function configuredAccessCode(env: NodeJS.ProcessEnv = process.env): string {
   const code = accessCodeFromEnv(env);
   return code.length >= MIN_ACCESS_CODE_LENGTH ? code : '';
@@ -146,7 +151,7 @@ export type GuardResult =
 export function guardAiRequest(req: Request, now = Date.now()): GuardResult {
   const code = configuredAccessCode();
   if (!code) {
-    return { ok: false, status: 503, error: 'Access is not configured on the server. Set COPILOT_ACCESS_CODE to at least 16 characters.' };
+    return { ok: false, status: 503, error: notConfiguredMessage() };
   }
   const token = readCookie(req.headers.get('cookie'), ACCESS_COOKIE);
   if (!sessionTokenValid(token, code, now)) {

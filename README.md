@@ -46,7 +46,7 @@ Requirements: Node.js 20 or newer.
    - `COPILOT_ACCESS_CODE` — server-side access code for Infusion Copilot, the AI routes, and `/api/sources/resolve`. At least 16 characters. There is no default. Do not commit a real code.
 3. Start the app: `npm run dev`
 
-The AI routes (`/api/ai/stream`, `/api/ai/classify`) and `/api/sources/resolve` refuse requests until the access code is at least 16 characters. The browser sends a prompt id; the server chooses the system prompt. Those routes check the HttpOnly session cookie first, then rate limit. The Copilot gate limits password attempts before the compare, keyed by Vercel's `x-vercel-forwarded-for` address. A caller-supplied `x-forwarded-for` value is ignored. Counters live in process memory. On serverless hosting each instance has its own map, so one shared limit would need a shared store. None is included here.
+The AI routes (`/api/ai/stream`, `/api/ai/classify`) and `/api/sources/resolve` refuse requests until an access code of at least 3 characters is set. The browser sends a prompt id; the server chooses the system prompt. Those routes check the HttpOnly session cookie first, then rate limit. The Copilot gate limits password attempts before the compare, keyed by Vercel's `x-vercel-forwarded-for` address. A caller-supplied `x-forwarded-for` value is ignored. Counters live in process memory. On serverless hosting each instance has its own map, so one shared limit would need a shared store. None is included here.
 
 ## Checks
 

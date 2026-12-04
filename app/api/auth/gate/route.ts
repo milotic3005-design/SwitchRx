@@ -1,5 +1,6 @@
 import {
   configuredAccessCode,
+  notConfiguredMessage,
   accessCodesMatch,
   clearCookieHeader,
   clientAddress,
@@ -21,7 +22,7 @@ function json(body: unknown, status: number, extraHeaders?: HeadersInit) {
 /** Confirms the browser still holds a valid server session. */
 export async function GET(req: Request) {
   const code = configuredAccessCode();
-  if (!code) return json({ error: 'Access is not configured on the server. Set COPILOT_ACCESS_CODE to at least 16 characters.' }, 503);
+  if (!code) return json({ error: notConfiguredMessage() }, 503);
   const token = readCookie(req.headers.get('cookie'), ACCESS_COOKIE);
   if (!sessionTokenValid(token, code)) return json({ error: 'Unauthorized' }, 401);
   return json({ ok: true }, 200);
@@ -30,7 +31,7 @@ export async function GET(req: Request) {
 /** Checks the access code and sets an HttpOnly session cookie. The code is never stored in the client bundle. */
 export async function POST(req: Request) {
   const code = configuredAccessCode();
-  if (!code) return json({ error: 'Access is not configured on the server. Set COPILOT_ACCESS_CODE to at least 16 characters.' }, 503);
+  if (!code) return json({ error: notConfiguredMessage() }, 503);
   // The gate has no session yet, so the limit is the brute-force control and runs before the password compare.
   // It is keyed by Vercel's client IP, not by a caller-supplied x-forwarded-for value.
   if (!gateRateLimiter.allow(`gate:${clientAddress(req)}`)) {
