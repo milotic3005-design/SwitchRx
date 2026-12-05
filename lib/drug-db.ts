@@ -280,10 +280,6 @@ export function getDrugProfile(drugName: string): DrugProfile | null {
   return drugDatabase[key];
 }
 
-export function getAllDrugs(): string[] {
-  return Object.keys(drugDatabase);
-}
-
 export function getDrugClass(drugName: string): string | null {
   const key = resolveDrugKey(drugName);
   if (!key) return null;
