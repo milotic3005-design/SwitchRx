@@ -6,11 +6,11 @@
 // This module only contains the browser-side fetch wrapper + shared types/const.
 // The server half (Gemini SDK) lives in lib/ai-server.ts.
 //
-// Model: gemini-3.1-pro-preview with HIGH thinking. Verified sources are
+// Model: gemini-4-carbon (Google's most capable stable model, Nov 2026) with HIGH thinking. Verified sources are
 // preserved via Gemini's Google Search grounding — every groundingChunk carries
 // a real URL + title, surfaced as clickable [N] citations.
 
-export const GEMINI_MODEL = 'gemini-3.1-pro-preview';
+export const GEMINI_MODEL = 'gemini-4-carbon';
 
 // A normalized source the UI renders in its "Verified Sources" list.
 export type GroundingSource = { uri: string; title: string };
